@@ -1,0 +1,11 @@
+[
+  {
+    "id": "customer-a",
+    "name": "Customer A",
+    "url": "https://example.com",
+    "widget_script": "https://cdn.example.com/widget.js",
+    "widget_selectors": [
+      "#cb-popup"
+    ]
+  }
+]

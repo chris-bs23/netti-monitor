@@ -1,4 +1,4 @@
-"""Thin wrapper so ``uv run python main.py`` still works."""
+"""Thin wrapper for ``python main.py`` / IDE run configurations."""
 
 from src.main import main
 

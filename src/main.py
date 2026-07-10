@@ -1,9 +1,9 @@
 """CLI entry point for netti-monitor.
 
-Usage::
+::
 
-    python -m src.main
-    python -m src.main --customer customer-a --headed --timeout 30000
+    uv run python -m src
+    uv run netti-monitor --customer customer-a --headed
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from rich.console import Console
 from rich.table import Table
 
 from src.config import (
+    CUSTOMERS_EXAMPLE_FILE,
     DEFAULT_CUSTOMERS_FILE,
     DEFAULT_RESULTS_DIR,
     DEFAULT_TIMEOUT_MS,
@@ -26,7 +27,6 @@ from src.models import DiagnosticResult, RunStatus
 from src.runner import DiagnosticsRunner
 from src.utils import filter_customers, load_customers, setup_logging
 
-logger = logging.getLogger(__name__)
 console = Console()
 
 
@@ -35,25 +35,24 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="netti-monitor",
         description=(
-            "Diagnose intermittent chatbot widget loading issues by visiting "
-            "customer websites with Playwright/Chromium."
+            "Diagnose chatbot widget loading issues by visiting customer "
+            "websites with Playwright/Chromium."
         ),
     )
     parser.add_argument(
         "--customer",
         metavar="ID",
-        help="Run diagnostics for a single customer id from customers.json",
+        help="Run a single customer id from customers.json",
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--headless",
         action="store_true",
-        default=None,
         help="Run Chromium headlessly (default)",
     )
-    parser.add_argument(
+    mode.add_argument(
         "--headed",
         action="store_true",
-        default=False,
         help="Show the browser window while diagnosing",
     )
     parser.add_argument(
@@ -61,19 +60,19 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=DEFAULT_TIMEOUT_MS,
         metavar="MS",
-        help=f"Navigation/action timeout in milliseconds (default: {DEFAULT_TIMEOUT_MS})",
+        help=f"Navigation/action timeout in ms (default: {DEFAULT_TIMEOUT_MS})",
     )
     parser.add_argument(
         "--customers-file",
         type=Path,
         default=DEFAULT_CUSTOMERS_FILE,
-        help=f"Path to customers JSON (default: {DEFAULT_CUSTOMERS_FILE})",
+        help=f"Path to customers JSON (default: {DEFAULT_CUSTOMERS_FILE.name})",
     )
     parser.add_argument(
         "--results-dir",
         type=Path,
         default=DEFAULT_RESULTS_DIR,
-        help=f"Directory for run artifacts (default: {DEFAULT_RESULTS_DIR})",
+        help=f"Directory for run artifacts (default: {DEFAULT_RESULTS_DIR.name})",
     )
     parser.add_argument(
         "-v",
@@ -82,15 +81,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Enable debug logging",
     )
     return parser
-
-
-def _resolve_headless(args: argparse.Namespace) -> bool:
-    """Resolve headless vs headed flags (headed wins when both are passed)."""
-    if args.headed:
-        return False
-    if args.headless:
-        return True
-    return True  # default
 
 
 def _print_summary_table(results: list[DiagnosticResult]) -> None:
@@ -117,31 +107,29 @@ def _print_summary_table(results: list[DiagnosticResult]) -> None:
 
 
 async def async_main(argv: list[str] | None = None) -> int:
-    """Async CLI driver.
-
-    Args:
-        argv: Optional argument list (defaults to ``sys.argv[1:]``).
-
-    Returns:
-        Process exit code (0 if all runs passed, 1 otherwise).
-    """
-    parser = build_parser()
-    args = parser.parse_args(argv)
-
+    """Async CLI driver. Returns a process exit code."""
+    args = build_parser().parse_args(argv)
     setup_logging(logging.DEBUG if args.verbose else logging.INFO)
 
     config = AppConfig(
         customers_file=args.customers_file,
         results_dir=args.results_dir,
         timeout_ms=args.timeout,
-        headless=_resolve_headless(args),
+        headless=not args.headed,
         customer_filter=args.customer,
     )
 
     try:
         customers = load_customers(config.customers_file)
         customers = filter_customers(customers, config.customer_filter)
-    except (FileNotFoundError, ValueError) as exc:
+    except FileNotFoundError as exc:
+        console.print(f"[red]Configuration error:[/red] {exc}")
+        console.print(
+            f"Copy the example file first:\n"
+            f"  [bold]cp {CUSTOMERS_EXAMPLE_FILE.name} {DEFAULT_CUSTOMERS_FILE.name}[/bold]"
+        )
+        return 2
+    except ValueError as exc:
         console.print(f"[red]Configuration error:[/red] {exc}")
         return 2
 
@@ -154,8 +142,7 @@ async def async_main(argv: list[str] | None = None) -> int:
         f"(headless={config.headless}, timeout={config.timeout_ms}ms)"
     )
 
-    runner = DiagnosticsRunner(config)
-    results = await runner.run_all(customers)
+    results = await DiagnosticsRunner(config).run_all(customers)
     _print_summary_table(results)
 
     failed = sum(1 for r in results if r.status != RunStatus.PASSED)
@@ -168,12 +155,12 @@ async def async_main(argv: list[str] | None = None) -> int:
 
 
 def cli() -> None:
-    """Synchronous entry point used by the ``netti-monitor`` console script."""
+    """Console-script entry point."""
     raise SystemExit(asyncio.run(async_main()))
 
 
 def main() -> None:
-    """Module-level main for ``python -m src.main``."""
+    """Module entry point for ``python -m src`` / ``python main.py``."""
     cli()
 
 

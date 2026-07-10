@@ -18,11 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 def setup_logging(level: int = logging.INFO) -> None:
-    """Configure structured logging for the CLI process.
-
-    Args:
-        level: Root logging level (default ``INFO``).
-    """
+    """Configure process-wide logging."""
     logging.basicConfig(
         level=level,
         format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
@@ -37,38 +33,18 @@ def utc_now() -> datetime:
 
 
 def run_timestamp_slug(when: datetime | None = None) -> str:
-    """Format a timestamp for use in result directory names.
-
-    Args:
-        when: Instant to format; defaults to now (UTC).
-
-    Returns:
-        A filesystem-safe slug like ``2026-07-10_193000``.
-    """
-    moment = when or utc_now()
-    return moment.strftime("%Y-%m-%d_%H%M%S")
+    """Format a timestamp for result directory names (``YYYY-MM-DD_HHMMSS``)."""
+    return (when or utc_now()).strftime("%Y-%m-%d_%H%M%S")
 
 
 def ensure_dir(path: Path) -> Path:
-    """Create a directory (and parents) if it does not exist.
-
-    Args:
-        path: Directory to create.
-
-    Returns:
-        The same path, for chaining.
-    """
+    """Create a directory (and parents) if needed; return ``path``."""
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 def write_json(path: Path, data: Any) -> None:
-    """Serialize ``data`` to pretty-printed JSON.
-
-    Args:
-        path: Destination file.
-        data: JSON-serializable object (Pydantic models are dumped automatically).
-    """
+    """Serialize ``data`` to pretty-printed JSON (supports Pydantic models)."""
     if hasattr(data, "model_dump"):
         payload = data.model_dump(mode="json")
     elif isinstance(data, list) and data and hasattr(data[0], "model_dump"):
@@ -85,12 +61,6 @@ def write_json(path: Path, data: Any) -> None:
 
 def load_customers(path: Path) -> list[Customer]:
     """Load and validate customer definitions from a JSON file.
-
-    Args:
-        path: Path to ``customers.json``.
-
-    Returns:
-        Validated list of :class:`Customer` models.
 
     Raises:
         FileNotFoundError: If the file does not exist.
@@ -112,25 +82,19 @@ def load_customers(path: Path) -> list[Customer]:
         try:
             customers.append(Customer.model_validate(item))
         except ValidationError as exc:
-            raise ValueError(f"Invalid customer at index {index} in {path}: {exc}") from exc
+            raise ValueError(
+                f"Invalid customer at index {index} in {path}: {exc}"
+            ) from exc
 
     logger.info("Loaded %d customer(s) from %s", len(customers), path)
     return customers
 
 
-def filter_customers(customers: list[Customer], customer_id: str | None) -> list[Customer]:
-    """Optionally filter the customer list to a single id.
-
-    Args:
-        customers: Full customer list.
-        customer_id: When set, only the matching customer is returned.
-
-    Returns:
-        Filtered customer list.
-
-    Raises:
-        ValueError: If ``customer_id`` is set but no match is found.
-    """
+def filter_customers(
+    customers: list[Customer],
+    customer_id: str | None,
+) -> list[Customer]:
+    """Optionally filter to a single customer id."""
     if customer_id is None:
         return customers
 
@@ -143,47 +107,19 @@ def filter_customers(customers: list[Customer], customer_id: str | None) -> list
     return matched
 
 
-def urls_match(left: str, right: str) -> bool:
-    """Compare two URLs loosely (scheme/host/path, ignoring query/fragment noise).
-
-    Args:
-        left: First URL.
-        right: Second URL.
-
-    Returns:
-        True when the URLs refer to the same resource for matching purposes.
-    """
-    a = urlparse(left)
-    b = urlparse(right)
-    if a.netloc.lower() != b.netloc.lower():
-        return False
-    # Normalize trailing slashes on the path.
-    path_a = a.path.rstrip("/") or "/"
-    path_b = b.path.rstrip("/") or "/"
-    return path_a == path_b or left.rstrip("/") == right.rstrip("/") or right in left or left in right
-
-
 def script_url_matches(request_url: str, widget_script: str) -> bool:
-    """Return True if a network request URL corresponds to the widget script.
-
-    Matching is intentionally permissive: exact match, path suffix, or
-    containment of the configured script URL.
-
-    Args:
-        request_url: Observed request URL.
-        widget_script: Configured widget script URL.
-    """
-    if urls_match(request_url, widget_script):
+    """Return True if a network request URL corresponds to the widget script."""
+    if widget_script in request_url or request_url.rstrip("/") == widget_script.rstrip("/"):
         return True
-    # Fall back to basename match (handles cache-busting query strings).
-    req_path = urlparse(request_url).path
-    script_path = urlparse(widget_script).path
-    if script_path and req_path.endswith(script_path.split("/")[-1]):
-        req_host = urlparse(request_url).netloc.lower()
-        script_host = urlparse(widget_script).netloc.lower()
-        if not script_host or req_host == script_host:
-            return True
-    return widget_script in request_url
+
+    req = urlparse(request_url)
+    script = urlparse(widget_script)
+    basename = script.path.rsplit("/", 1)[-1]
+    if not basename:
+        return False
+
+    same_host = not script.netloc or req.netloc.lower() == script.netloc.lower()
+    return same_host and req.path.rstrip("/").endswith(basename)
 
 
 _CORS_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -200,15 +136,7 @@ def looks_like_cors_message(text: str) -> bool:
 
 
 def header_get(headers: dict[str, str], name: str) -> str | None:
-    """Case-insensitive header lookup.
-
-    Args:
-        headers: Header map.
-        name: Header name to find.
-
-    Returns:
-        Header value, or ``None`` if absent.
-    """
+    """Case-insensitive header lookup."""
     target = name.lower()
     for key, value in headers.items():
         if key.lower() == target:

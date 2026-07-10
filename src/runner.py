@@ -1,14 +1,10 @@
-"""Orchestrates per-customer diagnostics runs end-to-end.
-
-The runner owns the lifecycle: prepare output dirs, open an isolated browser
-session, collect diagnostics, analyze, and write artifacts. Parallel execution
-and retries can be layered on later without changing the collector/analyzer.
-"""
+"""Orchestrates per-customer diagnostics runs end-to-end."""
 
 from __future__ import annotations
 
 import logging
 import time
+from datetime import datetime
 from pathlib import Path
 
 from src.analyzer import Analyzer
@@ -33,24 +29,12 @@ class DiagnosticsRunner:
     """Run widget diagnostics for one or more customers sequentially."""
 
     def __init__(self, config: AppConfig) -> None:
-        """Create a runner bound to the given configuration.
-
-        Args:
-            config: Session-wide settings (timeouts, headless, paths, etc.).
-        """
         self._config = config
         self._analyzer = Analyzer()
         self._reporter = Reporter()
 
     async def run_all(self, customers: list[Customer]) -> list[DiagnosticResult]:
-        """Diagnose each customer in isolation and return all results.
-
-        Args:
-            customers: Customers to visit.
-
-        Returns:
-            One :class:`DiagnosticResult` per customer (including hard failures).
-        """
+        """Diagnose each customer in isolation and return all results."""
         results: list[DiagnosticResult] = []
         for customer in customers:
             logger.info("=" * 60)
@@ -66,37 +50,31 @@ class DiagnosticsRunner:
         return results
 
     async def run_customer(self, customer: Customer) -> DiagnosticResult:
-        """Run a full isolated diagnostics pass for a single customer.
-
-        Args:
-            customer: Target customer definition.
-
-        Returns:
-            Populated result with artifacts written to disk.
-        """
+        """Run a full isolated diagnostics pass for a single customer."""
         run_timestamp = utc_now()
         run_dir = self._prepare_run_dir(customer.id, run_timestamp)
         started = time.perf_counter()
 
         try:
             async with browser_session(self._config, run_dir) as session:
-                collector = DiagnosticsCollector(session.page, customer, self._config)
+                collector = DiagnosticsCollector(
+                    session.page, customer, self._config
+                )
                 page_loaded = await collector.navigate_and_wait()
-
                 page_timing = await collector.collect_page_timing()
                 nav_timing = await collector.collect_navigation_timing()
                 widget = await collector.validate_widget(page_loaded)
                 cors = collector.detect_cors()
 
-                screenshot_path = run_dir / SCREENSHOT_FILENAME
+                screenshot_ok = False
                 try:
                     await session.page.screenshot(
-                        path=str(screenshot_path),
+                        path=str(run_dir / SCREENSHOT_FILENAME),
                         full_page=True,
                     )
+                    screenshot_ok = True
                 except Exception:
                     logger.exception("Failed to capture screenshot")
-                    screenshot_path = None
 
                 duration_ms = int((time.perf_counter() - started) * 1000)
                 console_errors = sum(
@@ -128,7 +106,7 @@ class DiagnosticsRunner:
                     network_requests=collector.network_requests,
                     page_load_timing=page_timing,
                     navigation_timing=nav_timing,
-                    screenshot_path=SCREENSHOT_FILENAME if screenshot_path else None,
+                    screenshot_path=SCREENSHOT_FILENAME if screenshot_ok else None,
                     trace_path=session.trace_path.name,
                     har_path=session.har_path.name,
                     run_dir=str(run_dir),
@@ -153,10 +131,11 @@ class DiagnosticsRunner:
         self._reporter.write_artifacts(result, run_dir)
         return result
 
-    def _prepare_run_dir(self, customer_id: str, run_timestamp) -> Path:
+    def _prepare_run_dir(self, customer_id: str, run_timestamp: datetime) -> Path:
         """Create ``results/<customer-id>/<timestamp>/``."""
-        slug = run_timestamp_slug(run_timestamp)
-        run_dir = self._config.results_dir / customer_id / slug
+        run_dir = (
+            self._config.results_dir / customer_id / run_timestamp_slug(run_timestamp)
+        )
         ensure_dir(run_dir)
         logger.info("Run directory: %s", run_dir)
         return run_dir

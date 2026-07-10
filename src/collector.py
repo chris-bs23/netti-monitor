@@ -382,11 +382,7 @@ class DiagnosticsCollector:
         return None, False
 
     async def _is_widget_visible(self, selector: str) -> bool:
-        """Return True if the host or any shadow-DOM descendant paints on screen.
-
-        Args:
-            selector: CSS selector for the widget host element.
-        """
+        """Return True if the host or any open-shadow descendant paints on screen."""
         try:
             return bool(
                 await self._page.evaluate(
@@ -409,11 +405,8 @@ class DiagnosticsCollector:
                         };
 
                         const walk = (root) => {
-                            if (root instanceof Element && paints(root)) {
-                                return true;
-                            }
-                            const children = root.querySelectorAll('*');
-                            for (const child of children) {
+                            if (root instanceof Element && paints(root)) return true;
+                            for (const child of root.querySelectorAll('*')) {
                                 if (paints(child)) return true;
                                 if (child.shadowRoot && walk(child.shadowRoot)) {
                                     return true;
@@ -422,18 +415,19 @@ class DiagnosticsCollector:
                             return false;
                         };
 
-                        if (paints(host)) return true;
-                        if (host.shadowRoot && walk(host.shadowRoot)) return true;
-
-                        // Playwright-style pierce: some builds put content only
-                        // in nested open shadow roots under an empty host.
-                        return walk(host);
+                        return paints(host)
+                            || (host.shadowRoot ? walk(host.shadowRoot) : false)
+                            || walk(host);
                     }""",
                     selector,
                 )
             )
         except Exception:
-            logger.debug("Shadow-aware visibility probe failed for %s", selector, exc_info=True)
+            logger.debug(
+                "Shadow-aware visibility probe failed for %s",
+                selector,
+                exc_info=True,
+            )
             try:
                 return await self._page.locator(selector).first.is_visible()
             except Exception:
@@ -491,15 +485,6 @@ class DiagnosticsCollector:
                 findings.blocked_fetch_requests.append(msg)
 
         return findings
-
-    @property
-    def failed_requests(self) -> list[NetworkRequestRecord]:
-        """Return only requests that failed or returned error status codes."""
-        return [
-            r
-            for r in self.network_requests
-            if r.failed or (r.status_code is not None and r.status_code >= 400)
-        ]
 
 
 def _redirect_chain(request: Request) -> list[str]:

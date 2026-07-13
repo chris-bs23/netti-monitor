@@ -24,6 +24,9 @@ PAGE_ERRORS_FILENAME: str = "page_errors.json"
 SUMMARY_FILENAME: str = "summary.json"
 REPORT_MD_FILENAME: str = "report.md"
 REPORT_HTML_FILENAME: str = "report.html"
+BATCH_SUMMARIES_DIRNAME: str = "summaries"
+BATCH_SUMMARY_JSON_FILENAME: str = "summary.json"
+BATCH_SUMMARY_MD_FILENAME: str = "summary.md"
 
 # Netti mounts into #cb-popup (open shadow root). Override per customer as needed.
 DEFAULT_WIDGET_SELECTORS: tuple[str, ...] = (

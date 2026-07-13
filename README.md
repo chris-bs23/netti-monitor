@@ -30,6 +30,10 @@ results/<customer-id>/<YYYY-MM-DD_HHMMSS>/
   screenshot.png  trace.zip  har.har
   network.json  console.json  page_errors.json  summary.json
   report.md  report.html
+
+results/summaries/<YYYY-MM-DD_HHMMSS>/
+  summary.json   # all customers in this CLI run
+  summary.md     # same overview as the terminal table
 ```
 
 ```bash

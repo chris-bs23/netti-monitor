@@ -17,6 +17,7 @@ from rich.console import Console
 from rich.table import Table
 
 from src.config import (
+    BATCH_SUMMARY_MD_FILENAME,
     CUSTOMERS_EXAMPLE_FILE,
     DEFAULT_CUSTOMERS_FILE,
     DEFAULT_RESULTS_DIR,
@@ -142,8 +143,9 @@ async def async_main(argv: list[str] | None = None) -> int:
         f"(headless={config.headless}, timeout={config.timeout_ms}ms)"
     )
 
-    results = await DiagnosticsRunner(config).run_all(customers)
+    results, summary_dir = await DiagnosticsRunner(config).run_all(customers)
     _print_summary_table(results)
+    console.print(f"\nBatch summary: [bold]{summary_dir / BATCH_SUMMARY_MD_FILENAME}[/bold]")
 
     failed = sum(1 for r in results if r.status != RunStatus.PASSED)
     if failed:

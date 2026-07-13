@@ -33,8 +33,16 @@ class DiagnosticsRunner:
         self._analyzer = Analyzer()
         self._reporter = Reporter()
 
-    async def run_all(self, customers: list[Customer]) -> list[DiagnosticResult]:
-        """Diagnose each customer in isolation and return all results."""
+    async def run_all(
+        self, customers: list[Customer]
+    ) -> tuple[list[DiagnosticResult], Path]:
+        """Diagnose each customer in isolation and write a batch summary.
+
+        Returns:
+            ``(results, summary_dir)`` where ``summary_dir`` is
+            ``results/summaries/<timestamp>/``.
+        """
+        batch_started = utc_now()
         results: list[DiagnosticResult] = []
         for customer in customers:
             logger.info("=" * 60)
@@ -47,7 +55,12 @@ class DiagnosticsRunner:
                 result.status.value,
                 result.diagnosis.value,
             )
-        return results
+
+        summary_dir = self._reporter.write_batch_summary(
+            results, self._config.results_dir, batch_started
+        )
+        logger.info("Run summary: %s", summary_dir)
+        return results, summary_dir
 
     async def run_customer(self, customer: Customer) -> DiagnosticResult:
         """Run a full isolated diagnostics pass for a single customer."""

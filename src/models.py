@@ -167,6 +167,28 @@ class RunSummary(BaseModel):
     diagnosis_detail: str | None = None
 
 
+class BatchCustomerSummary(BaseModel):
+    """One row in a batch run summary (all customers in a single CLI invocation)."""
+
+    customer: str
+    customer_id: str
+    status: RunStatus
+    diagnosis: DiagnosisCategory
+    duration_ms: int
+    artifacts: str | None = None
+    diagnosis_detail: str | None = None
+
+
+class BatchRunSummary(BaseModel):
+    """Machine-readable summary for an entire multi-customer diagnostics run."""
+
+    run_timestamp: datetime
+    total: int
+    passed: int
+    failed: int
+    results: list[BatchCustomerSummary]
+
+
 class DiagnosticResult(BaseModel):
     """Full in-memory result for a single customer run."""
 

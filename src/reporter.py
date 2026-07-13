@@ -2,16 +2,21 @@
 
 Produces the per-run directory layout under ``results/`` including JSON
 dumps, Markdown, and an optional HTML report rendered via Jinja2.
+Also writes a batch overview under ``results/summaries/<timestamp>/``.
 """
 
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from pathlib import Path
 
 from jinja2 import Template
 
 from src.config import (
+    BATCH_SUMMARIES_DIRNAME,
+    BATCH_SUMMARY_JSON_FILENAME,
+    BATCH_SUMMARY_MD_FILENAME,
     CONSOLE_FILENAME,
     NETWORK_FILENAME,
     PAGE_ERRORS_FILENAME,
@@ -19,8 +24,14 @@ from src.config import (
     REPORT_MD_FILENAME,
     SUMMARY_FILENAME,
 )
-from src.models import DiagnosticResult, NetworkRequestRecord
-from src.utils import write_json
+from src.models import (
+    BatchCustomerSummary,
+    BatchRunSummary,
+    DiagnosticResult,
+    NetworkRequestRecord,
+    RunStatus,
+)
+from src.utils import ensure_dir, run_timestamp_slug, write_json
 
 logger = logging.getLogger(__name__)
 
@@ -279,6 +290,21 @@ _HTML_TEMPLATE = Template(
 )
 
 
+_BATCH_SUMMARY_MD_TEMPLATE = Template(
+    """\
+# Diagnostics Summary
+
+| Customer | Status | Diagnosis | Duration | Artifacts |
+| --- | --- | --- | ---: | --- |
+{% for row in summary.results -%}
+| {{ row.customer }} | {{ row.status.value }} | {{ row.diagnosis.value }} | {{ row.duration_ms }} ms | {{ row.artifacts or "—" }} |
+{% endfor %}
+
+**Total:** {{ summary.total }} · **Passed:** {{ summary.passed }} · **Failed:** {{ summary.failed }}
+"""
+)
+
+
 class Reporter:
     """Persist diagnostics artifacts and generate engineer-facing reports."""
 
@@ -313,6 +339,46 @@ class Reporter:
         (run_dir / REPORT_HTML_FILENAME).write_text(html, encoding="utf-8")
 
         logger.info("Artifacts written to %s", run_dir)
+
+    def write_batch_summary(
+        self,
+        results: list[DiagnosticResult],
+        results_dir: Path,
+        run_timestamp: datetime,
+    ) -> Path:
+        """Write an all-customers summary under ``results/summaries/<timestamp>/``.
+
+        Returns:
+            Path to the summary directory for this batch run.
+        """
+        summary = BatchRunSummary(
+            run_timestamp=run_timestamp,
+            total=len(results),
+            passed=sum(1 for r in results if r.status == RunStatus.PASSED),
+            failed=sum(1 for r in results if r.status != RunStatus.PASSED),
+            results=[
+                BatchCustomerSummary(
+                    customer=r.customer.name,
+                    customer_id=r.customer.id,
+                    status=r.status,
+                    diagnosis=r.diagnosis,
+                    duration_ms=r.duration_ms,
+                    artifacts=r.run_dir,
+                    diagnosis_detail=r.diagnosis_detail,
+                )
+                for r in results
+            ],
+        )
+
+        summary_dir = ensure_dir(
+            results_dir / BATCH_SUMMARIES_DIRNAME / run_timestamp_slug(run_timestamp)
+        )
+        write_json(summary_dir / BATCH_SUMMARY_JSON_FILENAME, summary)
+        md = _BATCH_SUMMARY_MD_TEMPLATE.render(summary=summary)
+        (summary_dir / BATCH_SUMMARY_MD_FILENAME).write_text(md, encoding="utf-8")
+
+        logger.info("Batch summary written to %s", summary_dir)
+        return summary_dir
 
 
 def _failed_requests(

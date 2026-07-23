@@ -34,6 +34,19 @@ from src.utils import (
 
 logger = logging.getLogger(__name__)
 
+# Chromium net errors that often clear on a quick retry (VPN/Wi-Fi flaps, etc.).
+_TRANSIENT_NAV_ERRORS: tuple[str, ...] = (
+    "ERR_NETWORK_CHANGED",
+    "ERR_INTERNET_DISCONNECTED",
+    "ERR_NETWORK_IO_SUSPENDED",
+    "ERR_CONNECTION_RESET",
+    "ERR_CONNECTION_ABORTED",
+    "ERR_CONNECTION_CLOSED",
+    "ERR_SOCKET_NOT_CONNECTED",
+)
+_NAVIGATION_MAX_ATTEMPTS = 3
+_NAVIGATION_RETRY_DELAY_MS = 1_000
+
 # Patterns that suggest a script executed (best-effort console / global checks).
 _WIDGET_EXECUTION_HINTS: tuple[re.Pattern[str], ...] = (
     re.compile(r"widget", re.IGNORECASE),
@@ -190,36 +203,68 @@ class DiagnosticsCollector:
     async def navigate_and_wait(self) -> bool:
         """Navigate to the customer URL and wait for the page to stabilize.
 
+        Transient Chromium network errors (e.g. ``ERR_NETWORK_CHANGED``) are
+        retried a few times before the run is marked as a navigation failure.
+
         Returns:
             True if navigation completed without raising; False on failure.
         """
         url = str(self._customer.url)
         logger.info("Navigating to %s", url)
-        try:
-            response = await self._page.goto(
-                url,
-                wait_until="domcontentloaded",
-                timeout=self._config.timeout_ms,
-            )
-            # Prefer networkidle when possible, but don't fail the run if it
-            # never settles (chat widgets often keep long-polling).
-            try:
-                await self._page.wait_for_load_state(
-                    "networkidle",
-                    timeout=min(self._config.timeout_ms, 15_000),
-                )
-            except Exception:
-                logger.debug("networkidle not reached; continuing after stability wait")
 
-            await self._page.wait_for_timeout(self._config.stability_wait_ms)
-            if response is None:
-                logger.warning("Navigation returned no response for %s", url)
+        last_error: Exception | None = None
+        for attempt in range(1, _NAVIGATION_MAX_ATTEMPTS + 1):
+            try:
+                response = await self._page.goto(
+                    url,
+                    wait_until="domcontentloaded",
+                    timeout=self._config.timeout_ms,
+                )
+                # Prefer networkidle when possible, but don't fail the run if it
+                # never settles (chat widgets often keep long-polling).
+                try:
+                    await self._page.wait_for_load_state(
+                        "networkidle",
+                        timeout=min(self._config.timeout_ms, 15_000),
+                    )
+                except Exception:
+                    logger.debug(
+                        "networkidle not reached; continuing after stability wait"
+                    )
+
+                await self._page.wait_for_timeout(self._config.stability_wait_ms)
+                if response is None:
+                    logger.warning("Navigation returned no response for %s", url)
+                    return False
+                if attempt > 1:
+                    logger.info(
+                        "Navigation succeeded on attempt %s/%s",
+                        attempt,
+                        _NAVIGATION_MAX_ATTEMPTS,
+                    )
+                logger.info("Page loaded with HTTP %s", response.status)
+                return True
+            except Exception as exc:
+                last_error = exc
+                if (
+                    attempt < _NAVIGATION_MAX_ATTEMPTS
+                    and _is_transient_navigation_error(exc)
+                ):
+                    logger.warning(
+                        "Transient navigation error for %s (attempt %s/%s): %s",
+                        url,
+                        attempt,
+                        _NAVIGATION_MAX_ATTEMPTS,
+                        exc,
+                    )
+                    await self._page.wait_for_timeout(_NAVIGATION_RETRY_DELAY_MS)
+                    continue
+                logger.exception("Navigation failed for %s", url)
                 return False
-            logger.info("Page loaded with HTTP %s", response.status)
-            return True
-        except Exception:
-            logger.exception("Navigation failed for %s", url)
-            return False
+
+        if last_error is not None:
+            logger.error("Navigation failed for %s after retries: %s", url, last_error)
+        return False
 
     async def collect_page_timing(self) -> PageLoadTiming:
         """Read Performance Timing / Navigation Timing from the page."""
@@ -485,6 +530,12 @@ class DiagnosticsCollector:
                 findings.blocked_fetch_requests.append(msg)
 
         return findings
+
+
+def _is_transient_navigation_error(exc: BaseException) -> bool:
+    """Return True when Chromium reports a likely flaky network error."""
+    message = str(exc)
+    return any(token in message for token in _TRANSIENT_NAV_ERRORS)
 
 
 def _redirect_chain(request: Request) -> list[str]:
